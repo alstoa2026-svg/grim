@@ -46,9 +46,13 @@
       <p id="status" role="status"></p>
     </div>
     <div id="tools" hidden>
+      <fieldset class="seg" id="style"><legend>그림체</legend>
+        <label><input type="radio" name="style" value="chunky" checked><span>뭉툭하게</span></label>
+        <label><input type="radio" name="style" value="line"><span>선 살려서</span></label>
+      </fieldset>
       <fieldset class="seg" id="bg"><legend>배경</legend>
-        <label><input type="radio" name="bg" value="none"><span>비우기</span></label>
-        <label><input type="radio" name="bg" value="light" checked><span>연하게</span></label>
+        <label><input type="radio" name="bg" value="none" checked><span>비우기</span></label>
+        <label><input type="radio" name="bg" value="light"><span>연하게</span></label>
         <label><input type="radio" name="bg" value="full"><span>꽉 차게</span></label>
       </fieldset>
       <div class="row">

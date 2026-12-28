@@ -64,7 +64,8 @@ label:has(input[type=file]:focus-visible) { outline: 3px solid var(--green); out
 #status:not(:empty) { position: absolute; left: 50%; bottom: 14px; translate: -50% 0; width: max-content; max-width: 92%; background: var(--deep); color: #fff; border-radius: 8px; padding: 6px 14px; }
 #tools { padding: 8px 10px 2px; border-bottom: 1.5px solid var(--green); }
 .seg { border: 0; margin: 0; padding: 0; display: flex; align-items: center; }
-.seg legend { float: left; padding: 0 12px 0 2px; font-weight: 700; color: var(--deep); }
+.seg + .seg { margin-top: 8px; }
+.seg legend { float: left; min-width: 74px; padding: 0 12px 0 2px; font-weight: 700; color: var(--deep); }
 .seg label { flex: 1; position: relative; text-align: center; cursor: pointer; }
 .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; }
 .seg label span { display: block; padding: 7px 4px; border: 1.5px solid var(--rule); margin-left: -1.5px; }

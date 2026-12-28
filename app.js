@@ -130,7 +130,7 @@ $('share').onclick = async () => {
 
 // ── 쓰기 ──
 let cur = null, dirty = false, draftT, seedN = 0;
-const blank = () => ({ id: crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2), date: today(), weather: '', title: '', text: '', background: 'light', seed: 1, created: Date.now() });
+const blank = () => ({ id: crypto.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2), date: today(), weather: '', title: '', text: '', style: 'chunky', background: 'none', seed: 1, created: Date.now() });
 
 for (const [k, v] of Object.entries(WEATHER)) $('weather').insertAdjacentHTML('beforeend', `<label title="${v}"><input type="radio" name="weather" value="${k}" aria-label="${v}">${icon(k)}</label>`);
 
@@ -148,6 +148,8 @@ async function startWrite(e, isDraft) {
   setDate(e.date); $('title').value = e.title; $('text').value = e.text;
   document.querySelectorAll('[name=weather]').forEach((r) => (r.checked = r.value === e.weather));
   document.querySelectorAll('[name=bg]').forEach((r) => (r.checked = r.value === e.background));
+  // 그림체가 하나뿐이던 때의 일기는 '선 살려서'로 본다
+  document.querySelectorAll('[name=style]').forEach((r) => (r.checked = r.value === (e.style || 'line')));
   $('status').textContent = ''; photo = null;
   const has = !!e.photo; $('pick').hidden = has; $('tools').hidden = !has; $('canvas').hidden = !e.drawing;
   go('#/write');
@@ -211,6 +213,7 @@ async function choose(file) {
 $('file').onchange = () => { const f = $('file').files[0]; $('file').value = ''; choose(f); };
 $('swap').onclick = () => $('file').click();
 $('again').onclick = () => { cur.seed = (Date.now() + ++seedN) % 1e9; draw(); };
+$('style').onchange = (e) => { cur.style = e.target.value; draw(); };
 $('bg').onchange = (e) => { cur.background = e.target.value; draw(); };
 
 function draw() {
@@ -231,7 +234,7 @@ function draw() {
       paint(data.strokes);
     };
   }
-  worker.postMessage({ job: mine, rgba: photo.rgba, W, H, background: cur.background, seed: cur.seed, mask: cur.mask ? Float32Array.from(cur.mask, (v) => v / 255) : null, faces: cur.faces || [] });
+  worker.postMessage({ job: mine, rgba: photo.rgba, W, H, background: cur.background, style: cur.style || 'line', seed: cur.seed, mask: cur.mask ? Float32Array.from(cur.mask, (v) => v / 255) : null, faces: cur.faces || [] });
 }
 function failed() { $('status').textContent = '그리지 못했어요. 다시 그리기를 눌러 주세요.'; }
 

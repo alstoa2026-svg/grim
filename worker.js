@@ -54,6 +54,28 @@ async function findSubject(net, rgba, W, H) {
   return { mask, scene };
 }
 
+// 사진 전체에서는 놓친 사람을, 얼굴 둘레만 잘라 다시 찾아 더한다.
+async function addPeople(net, rgba, W, H, mask, faces) {
+  for (const f of faces.slice(0, 6)) {
+    // 흐릿한 배경 속 얼굴까지 끌어오지 않도록 확실한 얼굴만
+    if (f.w < W * 0.06 || f.score < 0.82) continue;
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+    const inOval = (x, y, k) => ((x - cx) / (f.w * 0.5 * k)) ** 2 + ((y - cy) / (f.h * 0.5 * k)) ** 2 < 1;
+    let n = 0, hit = 0;
+    for (let y = Math.max(0, Math.ceil(f.y)); y < Math.min(H, f.y + f.h); y++) for (let x = Math.max(0, Math.ceil(f.x)); x < Math.min(W, f.x + f.w); x++) if (inOval(x, y, 1)) { n++; if (mask[y * W + x] > 0.5) hit++; }
+    if (!n || hit / n > 0.75) continue;
+    for (const [side, up, down] of [[2, 1.1, 4], [1.1, 0.9, 1.6]]) {
+      const x0 = Math.max(0, Math.round(cx - f.w * side)), x1 = Math.min(W, Math.round(cx + f.w * side)), y0 = Math.max(0, Math.round(cy - f.h * up)), y1 = Math.min(H, Math.round(cy + f.h * down));
+      const w = x1 - x0, h = y1 - y0, crop = new Uint8ClampedArray(w * h * 4);
+      for (let y = 0; y < h; y++) crop.set(rgba.subarray(((y + y0) * W + x0) * 4, ((y + y0) * W + x1) * 4), y * w * 4);
+      const r = await findSubject(net, crop, w, h);
+      if (r.scene) continue;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y + y0) * W + x + x0; mask[i] = Math.max(mask[i], r.mask[y * w + x]); }
+    }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (inOval(x, y, 1)) mask[y * W + x] = 1;
+  }
+}
+
 async function findFaces(net, rgba, W, H) {
   const k = S / Math.max(W, H), p = planes(rgba, W, H, Math.round(W * k), Math.round(H * k)), x = new Float32Array(3 * S * S);
   for (let c = 0; c < 3; c++) x.set(p[2 - c], c * S * S);
@@ -78,17 +100,18 @@ async function findFaces(net, rgba, W, H) {
 }
 
 self.onmessage = async ({ data }) => {
-  const { job, rgba, W, H, background, seed } = data;
+  const { job, rgba, W, H, background, style, seed } = data;
   try {
     let { mask, faces } = data, scene = false;
     if (!mask) {
       const nets = await load();
       ({ mask, scene } = await findSubject(nets.subject, rgba, W, H));
       faces = await findFaces(nets.face, rgba, W, H);
+      if (!scene) await addPeople(nets.subject, rgba, W, H, mask, faces);
     }
     // 배경에 묻힌 얼굴에는 이목구비를 그리지 않는다.
     const seen = faces.filter((f) => mask[Math.min(H - 1, Math.max(0, Math.round(f.y + f.h / 2))) * W + Math.min(W - 1, Math.max(0, Math.round(f.x + f.w / 2)))] > 0.5);
-    const strokes = makeStrokes({ rgba, W, H, mask, faces: seen, background, seed });
+    const strokes = makeStrokes({ rgba, W, H, mask, faces: seen, background, style, seed });
     self.postMessage({ job, mask, faces, scene, strokes });
   } catch (e) {
     self.postMessage({ job, error: String(e && e.message || e) });

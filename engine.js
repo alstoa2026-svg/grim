@@ -9,6 +9,7 @@ export const CRAYONS = [
   '#2e6b34', '#4c9a3f', '#86bf4a', '#bcd96b', '#6d7a35', '#1f5a55', '#3aa389', '#a5dcc4',
   '#1d3470', '#2a5fc0', '#4b94de', '#8cc4ee', '#c6e3f5',
   '#54358c', '#8a62bd', '#c3a5dd',
+  '#f0ab7e', '#c98757', '#5f7183', '#23305c', '#ece3cf',
 ].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
 
 export function rng(seed) {
@@ -104,11 +105,11 @@ function bilateral(ch, W, H, r, sigma) {
   return out;
 }
 
-function kmeans(ch, idx, k, rand) {
+function kmeans(ch, idx, k, rand, wl = 0.7) {
   const [L, A, B] = ch, C = [];
   const step = Math.max(1, Math.floor(idx.length / 6000));
   const S = []; for (let i = 0; i < idx.length; i += step) S.push(idx[i]);
-  const d2 = (i, c) => 0.7 * (L[i] - c[0]) ** 2 + 1.6 * ((A[i] - c[1]) ** 2 + (B[i] - c[2]) ** 2);
+  const d2 = (i, c) => wl * (L[i] - c[0]) ** 2 + 1.6 * ((A[i] - c[1]) ** 2 + (B[i] - c[2]) ** 2);
   const at = (i) => [L[i], A[i], B[i]];
   C.push(at(S[Math.floor(rand() * S.length)]));
   const near = new Float32Array(S.length).fill(1e9);
@@ -129,7 +130,7 @@ function kmeans(ch, idx, k, rand) {
 }
 
 // 같은 색 덩어리를 찾고, 너무 작은 덩어리는 색이 비슷한 이웃에 합친다.
-function regions(lbl, ch, inside, W, H, minIn, minOut) {
+function regions(lbl, ch, inside, W, H, minIn, minOut, keep = Infinity) {
   const N = W * H, id = new Int32Array(N).fill(-1), R = [], q = new Int32Array(N);
   for (let s = 0; s < N; s++) {
     if (id[s] >= 0) continue;
@@ -140,7 +141,7 @@ function regions(lbl, ch, inside, W, H, minIn, minOut) {
       const go = (j) => { if (id[j] < 0 && lbl[j] === lbl[s]) { id[j] = r; q[t++] = j; } };
       if (x) go(i - 1); if (x < W - 1) go(i + 1); if (i >= W) go(i - W); if (i < N - W) go(i + W);
     }
-    R.push({ n: t, c: [l / t, a / t, b / t], inside: inside[s] });
+    R.push({ n: t, c: [l / t, a / t, b / t], inside: inside[s], lbl: lbl[s] });
   }
   const parent = R.map((_, i) => i);
   const find = (i) => { while (parent[i] !== i) i = parent[i] = parent[parent[i]]; return i; };
@@ -158,7 +159,8 @@ function regions(lbl, ch, inside, W, H, minIn, minOut) {
       const d = (R[j].c[0] - R[r].c[0]) ** 2 + (R[j].c[1] - R[r].c[1]) ** 2 + (R[j].c[2] - R[r].c[2]) ** 2;
       if (d < bd) { bd = d; best = j; }
     }
-    if (best < 0) continue;
+    // 눈동자나 단추처럼 작아도 색이 확 다른 곳은 남긴다.
+    if (best < 0 || (bd > keep * keep && R[r].n >= minIn / 7)) continue;
     const A = R[best], B = R[r], n = A.n + B.n;
     A.c = A.c.map((v, i) => (v * A.n + B.c[i] * B.n) / n); A.n = n; parent[r] = best;
     for (const m of adj[r]) adj[best].add(m);
@@ -245,7 +247,7 @@ function smooth(pts, r) {
 
 // rgba: 작업 크기(W×H) 사진, mask: 0..1 핵심 부분, faces: [{x,y,w,h,kps:[[x,y]×5]}]
 // 결과: 그리는 순서대로 정렬된 획 [{p:[[x,y]..], w:굵기, k:힘, c:크레파스 번호}]
-export function makeStrokes({ rgba, W, H, mask, faces, background = 'light', seed = 1 }) {
+export function makeStrokes({ rgba, W, H, mask, faces, background = 'light', style = 'line', seed = 1 }) {
   const N = W * H, rand = rng(seed), jit = (a) => (rand() - 0.5) * 2 * a;
   let ch = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
   for (let i = 0; i < N; i++) {
@@ -257,6 +259,8 @@ export function makeStrokes({ rgba, W, H, mask, faces, background = 'light', see
   const gain = Math.min(1.7, 88 / Math.max(20, hi - lo)), base = Math.max(4, lo * 0.5);
   for (let i = 0; i < N; i++) ch[0][i] = Math.max(0, Math.min(100, (ch[0][i] - lo) * gain + base));
   for (let i = 0; i < 3; i++) ch = bilateral(ch, W, H, 3, 9);
+
+  if (style === 'chunky') return chunky({ ch, W, H, mask, faces, background, rand });
 
   const soft = blur(mask, W, H, 1), inside = new Uint8Array(N), inIdx = [], outIdx = [];
   for (let i = 0; i < N; i++) { inside[i] = soft[i] > 0.5 ? 1 : 0; (inside[i] ? inIdx : outIdx).push(i); }
@@ -398,6 +402,117 @@ export function makeStrokes({ rgba, W, H, mask, faces, background = 'light', see
   return inFrame([...bg, ...fg, ...shade, ...line, ...top]);
 }
 
+// 뭉툭한 그림체: 윤곽선과 음영을 버리고, 단순한 색 덩어리를 두껍게 꽉 채운다.
+const [PEACH, TAN, , , CREAM] = [5, 4, 3, 2, 1].map((n) => CRAYONS.length - n), SKIN = [PEACH, TAN, 6];
+function chunky({ ch, W, H, mask, faces, background, rand }) {
+  const N = W * H, jit = (a) => (rand() - 0.5) * 2 * a;
+  ch = bilateral(ch, W, H, 3, 13);
+  const soft = blur(blur(mask, W, H, 2), W, H, 2), inside = new Uint8Array(N), lbl = new Int32Array(N).fill(-1), inn = [], out = [];
+  for (let i = 0; i < N; i++) { inside[i] = soft[i] > 0.5 ? 1 : 0; if (!inside[i]) out.push(i); }
+
+  // 얼굴은 눈코 없이 살색 한 덩어리로, 팔다리도 같은 살색으로 맞춘다.
+  const F = faces.filter((f) => f.w > 9).map((f) => {
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2, px = [];
+    for (let y = Math.max(0, Math.ceil(cy - f.h * 0.22)); y < Math.min(H, cy + f.h * 0.25); y++) for (let x = Math.max(0, Math.ceil(cx - f.w * 0.25)); x < Math.min(W, cx + f.w * 0.25); x++) px.push(y * W + x);
+    const med = (c) => px.map((i) => c[i]).sort((a, b) => a - b)[px.length >> 1];
+    return px.length ? { ...f, cx, cy, tone: ch.map(med) } : null;
+  }).filter(Boolean);
+  for (let i = 0; i < N; i++) {
+    if (!inside[i]) continue;
+    const x = i % W, y = (i / W) | 0;
+    F.forEach((f, k) => {
+      const oval = ((x - f.cx) / (f.w * 0.46)) ** 2 + ((y - f.cy) / (f.h * 0.47)) ** 2 < 1;
+      const near = Math.abs(x - f.cx) < f.w * 4 && y > f.y && y < f.y + f.h * 8;
+      const [L, a, b] = f.tone, like = Math.hypot(ch[1][i] - a, ch[2][i] - b) < 14 && Math.abs(ch[0][i] - L) < 30 && Math.hypot(ch[1][i], ch[2][i]) > 9;
+      if (oval || (near && like && lbl[i] < 0)) lbl[i] = 200 + k;
+    });
+    // 흰 털, 흰 옷은 그늘까지 한 덩어리의 크림색으로
+    if (lbl[i] < 0 && ch[0][i] > 55 && Math.hypot(ch[1][i], ch[2][i]) < 12) lbl[i] = 90;
+    if (lbl[i] < 0) inn.push(i);
+  }
+  // 밝기 차이는 덜 보고 색을 더 본다 → 그늘이 따로 떨어져 나오지 않는다.
+  if (inn.length) { const f = kmeans(ch, inn, 9, rand, 0.4); for (const i of inn) lbl[i] = f(i); }
+  if (out.length) { const f = kmeans(ch, out, 6, rand, 0.4); for (const i of out) lbl[i] = 100 + f(i); }
+  // 가위로 오린 듯 둥글고 단순한 모양으로
+  const R = 3;
+  for (let pass = 0; pass < 2; pass++) {
+    const src = Int32Array.from(lbl), cnt = new Uint8Array(400);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x; let b = src[i], bn = 0;
+      for (let yy = Math.max(0, y - R); yy <= Math.min(H - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(W - 1, x + R); xx++) {
+        const j = yy * W + xx; if (inside[j] !== inside[i]) continue;
+        if (++cnt[src[j]] > bn) { bn = cnt[src[j]]; b = src[j]; }
+      }
+      for (let yy = Math.max(0, y - R); yy <= Math.min(H - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(W - 1, x + R); xx++) cnt[src[yy * W + xx]] = 0;
+      lbl[i] = b;
+    }
+  }
+  const { id, list } = regions(lbl, ch, inside, W, H, N * 0.0028, N * 0.012, 34);
+
+  const strokes = [];
+  const order = list.map((r, k) => k).sort((a, b) => list[a].inside - list[b].inside || list[b].n - list[a].n);
+  for (const k of order) {
+    const r = list[k]; if (!r.inside && background === 'none') continue;
+    const skin = r.lbl >= 200 ? F[r.lbl - 200].tone[0] : 0;
+    const c = r.lbl === 90 ? CREAM : r.lbl >= 200 ? SKIN[skin > 42 ? 0 : skin > 26 ? 1 : 2] : crayonFor(...r.c, r.inside ? 0 : background === 'full' ? 0.1 : 0.45);
+    const thin = r.n < N * 0.004, light = !r.inside && background === 'light';
+    const w = thin ? 3 : 5.2, inset = thin ? 0.7 : 1.5;
+    const mine = (x, y) => { x = Math.round(x); y = Math.round(y); return x >= 0 && y >= 0 && x < W && y < H && id[y * W + x] === k; };
+    const add = (p, ww, kk) => strokes.push({ p, w: ww * (0.85 + rand() * 0.3), k: kk * (0.93 + rand() * 0.14), c, t: jit(0.045) });
+    // 가장자리를 짧게 끊어 문질러 우둘투둘한 테두리를 만든다.
+    if (!light) for (let y = r.y0; y <= r.y1; y++) for (let x = r.x0; x <= r.x1; x++) {
+      if (id[y * W + x] !== k || (mine(x - 1, y) && mine(x + 1, y) && mine(x, y - 1) && mine(x, y + 1)) || rand() > 0.3) continue;
+      let gx = 0, gy = 0;
+      for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) if (mine(x + dx, y + dy)) { gx += dx; gy += dy; }
+      const g = Math.hypot(gx, gy); if (!g) continue;
+      gx /= g; gy /= g;
+      const l = 1.5 + rand() * 2.5, q = inset + jit(0.7), ox = x + gx * q, oy = y + gy * q;
+      add([[ox - gy * l, oy + gx * l], [ox + gy * l, oy - gx * l]], w * 0.55, 0.9);
+    }
+    // 안쪽은 방향을 조금씩 바꿔 가며 두 번 덮는다.
+    const base = -0.8 + jit(0.6), cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2, rad = Math.hypot(r.x1 - r.x0, r.y1 - r.y0) / 2 + 1;
+    for (const [ang, gap, press] of light ? [[base, 4.4, 0.5]] : [[base, w * 0.55, 0.76], [base + 0.5 + jit(0.3), w * 0.85, 0.58]]) {
+      const ca = Math.cos(ang), sa = Math.sin(ang), at = (u, v) => [cx + u * ca - v * sa, cy + u * sa + v * ca];
+      for (let v = -rad; v <= rad; v += gap) {
+        let run = null, limit = 0;
+        for (let u = -rad; u <= rad + 1; u++) {
+          const ok = u <= rad && mine(...at(u, v));
+          if (ok && run === null) { run = u; limit = 14 + rand() * 26; }
+          if (run === null || (ok && u - run < limit)) continue;
+          const a = run + inset * 0.8, b = u - (ok ? -2 : inset * 0.8 + 0.5);
+          if (b >= a) { const m = (a + b) / 2, bow = jit(0.9); add([at(a, v + jit(0.6)), at(m, v + bow), at(b, v + jit(0.6))], w, press); }
+          run = ok ? u : null; limit = 14 + rand() * 26;
+        }
+      }
+    }
+  }
+  // 동물의 눈처럼 작고 새까만 점은 단순화하면서 사라지므로 따로 찍어 준다.
+  if (!F.length) {
+    const around = blur(ch[0], W, H, 9), seen = new Uint8Array(N), dots = [];
+    const dark = (i) => soft[i] > 0.9 && ch[0][i] < 45 && around[i] > 62 && around[i] - ch[0][i] > 22;
+    for (let s = 0; s < N; s++) {
+      if (seen[s] || !dark(s)) continue;
+      const q = [s]; seen[s] = 1; let x0 = W, x1 = 0, y0 = H, y1 = 0;
+      for (let h = 0; h < q.length; h++) {
+        const x = q[h] % W, y = (q[h] / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        for (const j of [x ? q[h] - 1 : -1, x < W - 1 ? q[h] + 1 : -1, q[h] - W, q[h] + W]) if (j >= 0 && j < N && !seen[j] && dark(j)) { seen[j] = 1; q.push(j); }
+      }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, n = q.length;
+      if (n >= 10 && n < N * 0.002 && Math.max(w, h) / Math.min(w, h) < 2.3 && n / (w * h) > 0.5) dots.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, d: Math.sqrt(n), pop: around[s] - ch[0][s] });
+    }
+    dots.sort((a, b) => b.pop - a.pop);
+    if (dots.length <= 12) for (const { x, y, d } of dots.slice(0, 4)) for (const q of [-0.15, 0.15]) strokes.push({ p: [[x - d * 0.15, y + d * q], [x + d * 0.15, y + d * q]], w: Math.max(4, d * 1.05), k: 1.1, c: 0, t: 0 });
+  }
+  // 얼굴이 크게 나온 사람에게만 웃는 입 하나
+  for (const f of F) {
+    const [e1, e2, , m1, m2] = f.kps, mw = Math.hypot(m2[0] - m1[0], m2[1] - m1[1]);
+    if (f.w < 26 || Math.hypot(e2[0] - e1[0], e2[1] - e1[1]) < f.w * 0.25) continue;
+    const ux = (m2[0] - m1[0]) / mw, uy = (m2[1] - m1[1]) / mw, x = (m1[0] + m2[0]) / 2, y = (m1[1] + m2[1]) / 2, s = Math.max(mw, f.w * 0.3) * 0.5;
+    for (const [q, h] of [[0, 0.8], [0.22, 0.66], [0.44, 0.36]]) strokes.push({ p: [[x - ux * s * h - uy * s * q, y - uy * s * h + ux * s * q], [x + ux * s * h - uy * s * q, y + uy * s * h + ux * s * q]], w: s * 0.36, k: 1, c: 13, t: 0 });
+  }
+  return strokes;
+}
+
 // ── 종이와 크레파스 ─────────────────────────────────────────────
 // 종이 요철의 높은 곳에만 색이 묻는 방식으로 한 획씩 칠한다.
 export class Paper {
@@ -426,7 +541,7 @@ export class Paper {
   }
   stroke(s, scale) {
     const { w, h, dist, lat, wax, tooth } = this, rad = Math.max(1.2, (s.w * scale) / 2), pad = Math.ceil(rad + 1);
-    const c = CRAYONS[s.c], P = s.p.map(([x, y]) => [(x + 0.5) * scale, (y + 0.5) * scale]);
+    const c = CRAYONS[s.c].map((v) => Math.min(255, v * (1 + (s.t || 0)))), P = s.p.map(([x, y]) => [(x + 0.5) * scale, (y + 0.5) * scale]);
     let X0 = w, Y0 = h, X1 = 0, Y1 = 0;
     for (let q = 0; q < P.length - 1; q++) {
       const [ax, ay] = P[q], [bx, by] = P[q + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-6, L = Math.sqrt(L2);
