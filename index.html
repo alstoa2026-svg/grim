@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#dcebe1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="그림일기">
+<meta name="robots" content="noindex">
+<title>그림일기</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<svg hidden>
+  <symbol id="w-sun" viewBox="0 0 32 32"><circle cx="16" cy="16" r="6"/><path d="M16 3v4M16 25v4M3 16h4M25 16h4M6.8 6.8l2.8 2.8M22.4 22.4l2.8 2.8M6.8 25.2l2.8-2.8M22.4 9.6l2.8-2.8"/></symbol>
+  <symbol id="w-cloud" viewBox="0 0 32 32"><path d="M9 25a6 6 0 0 1-.6-12A8 8 0 0 1 23.6 12.6 6.3 6.3 0 0 1 23 25z"/></symbol>
+  <symbol id="w-rain" viewBox="0 0 32 32"><path d="M4 16a12 12 0 0 1 24 0c-2-2.4-6-2.4-8 0-2-2.4-6-2.4-8 0-2-2.4-6-2.4-8 0zM16 4V2M16 16v10a3 3 0 0 0 6 0"/></symbol>
+  <symbol id="w-snow" viewBox="0 0 32 32"><circle cx="16" cy="10" r="5.5"/><circle cx="16" cy="22" r="7.5"/><path d="M14 9.5v.1M18 9.5v.1M16 20v.1M16 24v.1M8.6 20.5 4 17M23.4 20.5 28 17"/></symbol>
+</svg>
+
+<main id="home" hidden>
+  <header class="bar"><h1>그림일기</h1><button class="quiet" id="open-settings">보관</button></header>
+  <button id="resume" class="note" hidden>쓰다 만 일기가 있어요. <b>이어 쓰기</b></button>
+  <div id="list"></div>
+  <div id="empty" hidden>
+    <img src="icons/icon-512.png" alt="" width="190" height="190">
+    <p>사진을 고르면<br>크레파스로 그려 드려요.</p>
+  </div>
+  <div class="dock"><button class="main" id="new">일기 쓰기</button></div>
+</main>
+
+<main id="write" hidden>
+  <header class="bar"><button class="quiet" data-back>닫기</button><button class="main small" id="save">저장</button></header>
+  <form class="page" id="form">
+    <div class="dateline">
+      <label class="date"><span id="date-text"></span><input type="date" id="date" aria-label="날짜"></label>
+      <div class="weather" role="radiogroup" aria-label="날씨" id="weather"></div>
+    </div>
+    <div class="picture" id="stage">
+      <canvas id="canvas" hidden aria-label="크레파스 그림"></canvas>
+      <label id="pick"><input type="file" accept="image/*" id="file"><span class="pick-face">사진 고르기</span></label>
+      <p id="status" role="status"></p>
+    </div>
+    <div id="tools" hidden>
+      <fieldset class="seg" id="bg"><legend>배경</legend>
+        <label><input type="radio" name="bg" value="none"><span>비우기</span></label>
+        <label><input type="radio" name="bg" value="light" checked><span>연하게</span></label>
+        <label><input type="radio" name="bg" value="full"><span>꽉 차게</span></label>
+      </fieldset>
+      <div class="row">
+        <button type="button" class="quiet" id="fix">그릴 곳 고치기</button>
+        <button type="button" class="quiet" id="again">다시 그리기</button>
+        <button type="button" class="quiet" id="swap">사진 바꾸기</button>
+      </div>
+    </div>
+    <label class="title-line"><span>제목</span><input id="title" maxlength="40" autocomplete="off" enterkeyhint="next"></label>
+    <textarea id="text" rows="5" aria-label="일기" placeholder="오늘 무슨 일이 있었나요?"></textarea>
+  </form>
+</main>
+
+<main id="view" hidden>
+  <header class="bar"><button class="quiet" data-back>목록</button><span><button class="quiet" id="share">이미지로 저장</button><button class="quiet" id="edit">고치기</button></span></header>
+  <article class="page">
+    <div class="dateline"><span id="v-date"></span><span id="v-weather" class="weather"></span></div>
+    <div class="picture"><img id="v-img" alt=""></div>
+    <h2 class="title-line"><span>제목</span><b id="v-title"></b></h2>
+    <div id="v-text" class="cells" role="img"></div>
+  </article>
+  <p class="center"><button class="quiet danger" id="delete">이 일기 지우기</button></p>
+</main>
+
+<dialog id="masker" aria-label="그릴 곳 고치기">
+  <p>또렷하게 보이는 곳을 진하게 그려요. 손가락으로 문질러 고치세요.</p>
+  <canvas id="mask-canvas"></canvas>
+  <fieldset class="seg"><legend>붓</legend>
+    <label><input type="radio" name="brush" value="1" checked><span>더하기</span></label>
+    <label><input type="radio" name="brush" value="0"><span>빼기</span></label>
+  </fieldset>
+  <div class="row"><button class="quiet" id="mask-all">사진 전체</button><button class="quiet" id="mask-cancel">취소</button><button class="main small" id="mask-ok">이대로 그리기</button></div>
+</dialog>
+
+<dialog id="settings" aria-labelledby="set-h">
+  <h2 id="set-h">보관</h2>
+  <p id="offline-state"></p>
+  <p>일기는 이 기기에만 저장돼요. 앱이나 브라우저 데이터를 지우면 일기도 사라지니, 가끔 백업 파일을 만들어 두세요.</p>
+  <div class="stack">
+    <button class="main" id="install" hidden>홈 화면에 설치하기</button>
+    <button class="line" id="backup">백업 파일 만들기</button>
+    <label class="line"><input type="file" id="restore">백업 파일 불러오기</label>
+    <button class="quiet" id="set-close">닫기</button>
+  </div>
+</dialog>
+
+<dialog id="ask"><p id="ask-text"></p><div class="row"><button class="quiet" id="ask-no">취소</button><button class="main small" id="ask-yes"></button></div></dialog>
+<div id="toast" role="status" popover="manual"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
